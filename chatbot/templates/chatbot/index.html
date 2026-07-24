@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Excel RAG Chatbot - Multi-Sheet & Merged Header Assistant</title>
+    {% load static %}
+    <link rel="stylesheet" href="{% static 'css/style.css' %}">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+    <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+</head>
+<body>
+    <div class="app-container">
+        <!-- Top Navbar -->
+        <header class="topbar">
+            <div class="brand">
+                <div class="logo-icon">📊</div>
+                <div class="brand-text">
+                    <h1>Excel RAG Chatbot</h1>
+                    <span class="badge">Django + Gemini RAG</span>
+                </div>
+            </div>
+
+            <div class="header-actions">
+                <div class="api-key-container">
+                    <span class="key-icon">🔑</span>
+                    <input type="password" id="apiKeyInput" placeholder="Enter Gemini API Key (or set GEMINI_API_KEY)" autocomplete="off">
+                    <button id="saveKeyBtn" class="btn btn-sm btn-ghost">Saved</button>
+                </div>
+                <div class="status-indicator active" id="statusPill">
+                    <span class="status-dot"></span> Ready
+                </div>
+            </div>
+        </header>
+
+        <!-- Main Workspace -->
+        <div class="main-layout">
+            <!-- Sidebar / File Upload & Selector -->
+            <aside class="sidebar">
+                <!-- Dropzone Upload Card -->
+                <div class="card upload-card">
+                    <h3>Upload Workbook</h3>
+                    <p class="subtitle">Supports merged headers & multi-sheet <code>.xlsx</code> files</p>
+                    
+                    <div class="dropzone" id="dropzone">
+                        <input type="file" id="fileInput" accept=".xlsx, .xls" hidden>
+                        <div class="dropzone-content">
+                            <div class="upload-icon">📁</div>
+                            <p class="drop-text">Drag & drop your Excel file here</p>
+                            <span class="or-divider">or</span>
+                            <button type="button" class="btn btn-primary" onclick="document.getElementById('fileInput').click()">Browse File</button>
+                        </div>
+                    </div>
+                    <div id="uploadProgress" class="progress-bar-container hidden">
+                        <div class="progress-bar" id="progressBar"></div>
+                        <span class="progress-text" id="progressText">Parsing merged cells & building RAG index...</span>
+                    </div>
+                </div>
+
+                <!-- Active Workbooks List -->
+                <div class="card doc-list-card">
+                    <div class="card-header">
+                        <h3>Uploaded Workbooks</h3>
+                        <span class="doc-count" id="docCount">{{ documents.count }}</span>
+                    </div>
+                    <ul class="doc-list" id="docList">
+                        {% for doc in documents %}
+                        <li class="doc-item {% if active_doc and active_doc.id == doc.id %}active{% endif %}" data-id="{{ doc.id }}" onclick="switchDocument({{ doc.id }})">
+                            <div class="doc-icon">📈</div>
+                            <div class="doc-info">
+                                <span class="doc-title" title="{{ doc.original_name }}">{{ doc.original_name }}</span>
+                                <span class="doc-meta">{{ doc.total_sheets }} Sheet(s) • {{ doc.total_rows }} Rows • {{ doc.chunk_count }} Chunks</span>
+                            </div>
+                        </li>
+                        {% empty %}
+                        <li class="empty-doc-msg">No workbooks uploaded yet. Upload an Excel file above to start!</li>
+                        {% endfor %}
+                    </ul>
+                </div>
+            </aside>
+
+            <!-- Workspace Main Content -->
+            <main class="content-area">
+                <!-- Navigation Tabs -->
+                <div class="tab-header">
+                    <button class="tab-btn active" data-tab="chatTab" onclick="switchTab('chatTab')">
+                        💬 Chat & RAG Assistant
+                    </button>
+                    <button class="tab-btn" data-tab="explorerTab" onclick="switchTab('explorerTab')">
+                        📑 Workbook & Header Explorer
+                    </button>
+                </div>
+
+                <!-- Tab 1: Chat Assistant -->
+                <section id="chatTab" class="tab-content active">
+                    <div class="chat-wrapper">
+                        <!-- Chat Header Banner -->
+                        <div class="chat-header" id="chatHeader">
+                            {% if active_doc %}
+                            <div class="active-doc-badge">
+                                <span>Current File: <strong>{{ active_doc.original_name }}</strong></span>
+                                <span class="pill">{{ active_doc.total_sheets }} Sheets</span>
+                            </div>
+                            {% else %}
+                            <div class="active-doc-badge empty">
+                                <span>No workbook selected. Upload a file on the left sidebar.</span>
+                            </div>
+                            {% endif %}
+                        </div>
+
+                        <!-- Chat Messages Container -->
+                        <div class="chat-messages" id="chatMessages">
+                            {% if messages %}
+                                {% for msg in messages %}
+                                <div class="message {{ msg.sender }}">
+                                    <div class="avatar">{{ msg.sender|slice:":1"|upper }}</div>
+                                    <div class="message-content">
+                                        <div class="sender-label">{% if msg.sender == 'user' %}You{% else %}Excel RAG Bot{% endif %}</div>
+                                        <div class="text markdown-body" data-raw="{{ msg.content }}">{{ msg.content }}</div>
+                                        {% if msg.context_used %}
+                                        <button class="btn-citation" onclick="openCitationModal({{ msg.id }})">🔍 Inspect RAG Context ({{ msg.context_used|length }} Chunks)</button>
+                                        {% endif %}
+                                    </div>
+                                </div>
+                                {% endfor %}
+                            {% else %}
+                                <div class="welcome-card" id="welcomeCard">
+                                    <div class="welcome-icon">🤖⚡</div>
+                                    <h2>Multi-Sheet & Merged Header RAG Chatbot</h2>
+                                    <p>Ask complex questions about your Excel spreadsheets! Try asking:</p>
+                                    <div class="prompt-chips">
+                                        <button class="chip" onclick="useSamplePrompt('Summarize all worksheets and their columns')">"Summarize all worksheets and their columns"</button>
+                                        <button class="chip" onclick="useSamplePrompt('Compare figures across different sheets')">"Compare figures across different sheets"</button>
+                                        <button class="chip" onclick="useSamplePrompt('Which region has the highest revenue under merged columns?')">"Which region has the highest revenue under merged columns?"</button>
+                                    </div>
+                                </div>
+                            {% endif %}
+                        </div>
+
+                        <!-- Chat Input Box -->
+                        <div class="chat-input-area">
+                            <form id="chatForm" onsubmit="handleSendChat(event)">
+                                <div class="input-wrapper">
+                                    <textarea id="chatInput" rows="2" placeholder="Ask a question about the uploaded Excel data..." required></textarea>
+                                    <button type="submit" id="sendBtn" class="btn btn-primary btn-send">
+                                        <span>Send</span>
+                                        <span class="send-icon">🚀</span>
+                                    </button>
+                                </div>
+                            </form>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- Tab 2: Workbook Explorer -->
+                <section id="explorerTab" class="tab-content">
+                    <div class="explorer-wrapper card">
+                        <div class="explorer-header">
+                            <h2 id="explorerTitle">Workbook Schema & Sheet Inspector</h2>
+                            <p id="explorerSubtitle">Review parsed multi-level merged column headers and raw data samples across worksheets.</p>
+                        </div>
+
+                        <!-- Sheet Tabs -->
+                        <div class="sheet-tabs" id="sheetTabs">
+                            <!-- Populated dynamically via JS -->
+                        </div>
+
+                        <!-- Sheet Content Area -->
+                        <div class="sheet-body" id="sheetBody">
+                            <div class="placeholder-text">Upload or select a document to inspect its parsed sheet schema.</div>
+                        </div>
+                    </div>
+                </section>
+            </main>
+        </div>
+    </div>
+
+    <!-- Context Citation Modal -->
+    <div class="modal-backdrop hidden" id="citationModal">
+        <div class="modal">
+            <div class="modal-header">
+                <h3>🔍 Retracted RAG Context Chunks</h3>
+                <button class="btn-close" onclick="closeCitationModal()">×</button>
+            </div>
+            <div class="modal-body" id="modalContent">
+                <!-- Chunks rendered here -->
+            </div>
+        </div>
+    </div>
+
+    <script id="initialDocData" type="application/json">
+        {% if active_doc %}{ "id": {{ active_doc.id }} }{% else %}null{% endif %}
+    </script>
+    <script src="{% static 'js/chat.js' %}"></script>
+</body>
+</html>
